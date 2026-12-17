@@ -1,0 +1,90 @@
+name: Log Search
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment"
+        type: choice
+        required: true
+        options:
+          - qa
+          - prod
+      log_date:
+        description: "Log date (dd/mm/yyyy)"
+        type: string
+        required: true
+      user_id:
+        description: "User ID (no quotes)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Inputs are passed through env vars (never pasted into shell code).
+      ENVIRONMENT: ${{ inputs.environment }}
+      LOG_DATE: ${{ inputs.log_date }}
+      USER_ID_INPUT: ${{ inputs.user_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate inputs
+        run: |
+          set -e
+          USER_ID="$(echo "$USER_ID_INPUT" | tr -d "\"',[:space:]")"
+          LOG_DATE="$(echo "$LOG_DATE" | tr -d '[:space:]')"
+
+          if ! [[ "$USER_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::Invalid user ID. Expected format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            exit 1
+          fi
+          if ! [[ "$LOG_DATE" =~ ^[0-9]{2}/[0-9]{2}/[0-9]{4}$ ]] || \
+             ! python3 -c "import sys,datetime; datetime.datetime.strptime(sys.argv[1], '%d/%m/%Y')" "$LOG_DATE"; then
+            echo "::error::Invalid date. Use dd/mm/yyyy, e.g. 16/12/2026"
+            exit 1
+          fi
+
+          DAY="${LOG_DATE:0:2}"; MONTH="${LOG_DATE:3:2}"; YEAR="${LOG_DATE:6:4}"
+          {
+            echo "USER_ID=$USER_ID"
+            echo "S3_SUFFIX=raw/app/year=${YEAR}/month=${MONTH}/day=${DAY}/"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install openpyxl
+
+      - name: Download logs from S3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ inputs.environment == 'prod' && secrets.AWS_ACCESS_KEY_ID_PROD || secrets.AWS_ACCESS_KEY_ID_QA }}
+          AWS_SECRET_ACCESS_KEY: ${{ inputs.environment == 'prod' && secrets.AWS_SECRET_ACCESS_KEY_PROD || secrets.AWS_SECRET_ACCESS_KEY_QA }}
+          S3_BUCKET: ${{ inputs.environment == 'prod' && secrets.S3_BUCKET_PROD || secrets.S3_BUCKET_QA }}
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+        run: |
+          set -e
+          mkdir -p input output
+          echo "Syncing s3://<bucket>/${S3_SUFFIX} ($ENVIRONMENT)"
+          aws s3 sync "s3://${S3_BUCKET}/${S3_SUFFIX}" input/ --only-show-errors
+
+      - name: Search logs and build report
+        run: |
+          set -o pipefail
+          python3 python.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-results-${{ inputs.environment }}-${{ github.run_id }}
+          path: output/
+          retention-days: 7
