@@ -1,5 +1,5 @@
-name: Log Search
-run-name: "Log Search | ${{ inputs.environment }} | ${{ inputs.log_date || 'today' }} | ${{ inputs.user_id }}"
+name: "Log Search (start here)"
+run-name: "Log Search | ${{ inputs.environment }} | ${{ inputs.day == 'Custom date' && inputs.custom_date || inputs.day }} | ${{ inputs.user_id }}"
 
 on:
   workflow_dispatch:
@@ -12,14 +12,23 @@ on:
         options:
           - "QA"
           - "PROD"
-      log_date:
-        description: "Date as dd/mm/yyyy (India date), e.g. 18/12/2026. Leave blank for today."
-        type: string
-        required: false
       user_id:
         description: "User ID, e.g. c420b755-6018-4bdf-a297-6def969e8e3f (no quotes needed)"
         type: string
         required: true
+      day:
+        description: "Which day? (India date)"
+        type: choice
+        required: true
+        default: "Today"
+        options:
+          - "Today"
+          - "Yesterday"
+          - "Custom date"
+      custom_date:
+        description: "Only if Day = Custom date. Format dd/mm/yyyy, e.g. 18/12/2026"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -31,7 +40,8 @@ jobs:
     env:
       # Inputs are passed through env vars (never pasted into shell code).
       ENVIRONMENT: ${{ inputs.environment }}
-      LOG_DATE_INPUT: ${{ inputs.log_date }}
+      DAY_INPUT: ${{ inputs.day }}
+      CUSTOM_DATE_INPUT: ${{ inputs.custom_date }}
       USER_ID_INPUT: ${{ inputs.user_id }}
     steps:
       - name: Checkout
@@ -47,19 +57,35 @@ jobs:
           }
 
           USER_ID="$(echo "$USER_ID_INPUT" | tr -d "\"',[:space:]")"
-          LOG_DATE="$(echo "$LOG_DATE_INPUT" | tr -d '[:space:]')"
-
-          if [ -z "$LOG_DATE" ]; then
-            LOG_DATE="$(TZ=Asia/Kolkata date +%d/%m/%Y)"
-            echo "No date entered, so using today's date in India: $LOG_DATE"
-          fi
+          CUSTOM="$(echo "$CUSTOM_DATE_INPUT" | tr -d '[:space:]')"
+          case "$DAY_INPUT" in
+            "Today")
+              LOG_DATE="$(TZ=Asia/Kolkata date +%d/%m/%Y)"
+              echo "Day = Today, so using today's date in India: $LOG_DATE"
+              [ -n "$CUSTOM" ] && echo "Note: the custom date box was ignored because Day is not 'Custom date'."
+              ;;
+            "Yesterday")
+              LOG_DATE="$(TZ=Asia/Kolkata date -d 'yesterday' +%d/%m/%Y)"
+              echo "Day = Yesterday, so using yesterday's date in India: $LOG_DATE"
+              [ -n "$CUSTOM" ] && echo "Note: the custom date box was ignored because Day is not 'Custom date'."
+              ;;
+            "Custom date")
+              LOG_DATE="$CUSTOM"
+              if [ -z "$LOG_DATE" ]; then
+                fail "Custom date is empty" "You chose Day = Custom date but did not type a date." "Run it again and type the date as dd/mm/yyyy (for example 18/12/2026), or choose Today or Yesterday."
+              fi
+              ;;
+            *)
+              fail "Day not recognised" "The Day option '$DAY_INPUT' was not recognised." "Run it again and pick Today, Yesterday or Custom date."
+              ;;
+          esac
 
           if ! [[ "$USER_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
             fail "Invalid user ID" "The user ID you entered does not look like a user ID." "Run it again with a full ID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (copy it exactly, quotes are optional)."
           fi
 
           if ! [[ "$LOG_DATE" =~ ^[0-9]{2}/[0-9]{2}/[0-9]{4}$ ]]; then
-            fail "Invalid date format" "The date '$LOG_DATE' is not in dd/mm/yyyy format." "Run it again using dd/mm/yyyy with a leading zero, for example 05/01/2026, or leave the date blank for today."
+            fail "Invalid date format" "The date '$LOG_DATE' is not in dd/mm/yyyy format." "Run it again using dd/mm/yyyy with a leading zero, for example 05/01/2026, or choose Today or Yesterday."
           fi
 
           set +e
@@ -104,7 +130,7 @@ jobs:
             echo "| Date (India) | $LOG_DATE |"
             echo "| User ID | $USER_ID |"
             echo ""
-            echo "Progress is shown step by step below. When it finishes, download the results from the **Artifacts** section at the bottom of this page."
+            echo "Progress is shown step by step in the log. When it finishes, [jump to the results download](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}#artifacts) (the **Artifacts** section at the bottom of the page)."
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -237,10 +263,11 @@ jobs:
             echo "::warning title=No matching events::No events were found for this user on $LOG_DATE_IST. Check the user ID, the environment (QA or PROD) and the date."
             { echo "## ⚠️ No matching events"; echo ""; echo "Logs were downloaded, but none belong to this user on $LOG_DATE_IST (India date). Check the user ID, the environment (QA or PROD) and the date."; } >> "$GITHUB_STEP_SUMMARY"
           else
-            { echo "## ✅ Done: $MATCHES events found"; echo ""; echo "Download **results.xlsx** and **search_results.txt** from the **Artifacts** section at the bottom of this page. Times inside the report are in UTC."; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "## ✅ Done: $MATCHES events found"; echo ""; echo "Download **results.xlsx** and **search_results.txt** using the download link at the bottom of this summary. Times inside the report are in UTC."; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: "Upload results"
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: log-results-${{ inputs.environment }}-${{ github.run_id }}
@@ -248,9 +275,19 @@ jobs:
           retention-days: 7
 
       - name: "STEP 4 of 4: Finished"
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
+          LINK="${ARTIFACT_URL:-${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}#artifacts}"
+          {
+            echo "## ⬇ Download your results"
+            echo ""
+            echo "[Click here to download log-results-${ENVIRONMENT}-${GITHUB_RUN_ID}.zip](${LINK})"
+            echo ""
+            echo "(Unzip it to get results.xlsx and search_results.txt. You must be signed in to GitHub. Files are deleted after 7 days.)"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "=============================================="
           echo "STEP 4 of 4: Done. Your files are ready."
-          echo "Scroll to the bottom of this page, open 'Artifacts',"
-          echo "and download log-results-${ENVIRONMENT}-${GITHUB_RUN_ID}."
+          echo "Use the download link at the bottom of the Summary on this run page,"
+          echo "or open 'Artifacts' at the bottom and get log-results-${ENVIRONMENT}-${GITHUB_RUN_ID}."
           echo "=============================================="

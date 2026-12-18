@@ -1,44 +1,64 @@
 # Log Search
 
-Find every log event for one user on one date and get an Excel report. Everything runs
-on GitHub, so there is nothing to install on your computer.
+Get every log event for one user on one day as an Excel report. It runs on GitHub, so
+there is nothing to install.
 
-## How to use
+**Bookmark this link:** https://github.com/tonyaugustinegadgeon/EventAnalytics/actions/workflows/log-search.yml
 
-1. Open the **Actions** tab of this repo.
-2. Click **Log Search** in the left sidebar, then the **Run workflow** dropdown on the right.
-3. Fill in the form (each field has an example under it):
-   | Field | What to enter |
+---
+
+## First time here? (one time only)
+
+1. **Create a free GitHub account** at https://github.com/signup (skip if you have one).
+   GitHub may ask you to set up two-step sign-in. Follow its prompts.
+2. **Send your GitHub username** to the repo owner (`tonyaugustinegadgeon`) and ask for access.
+3. **Accept the invitation** in the email GitHub sends you.
+4. **Bookmark the link above.** Next time, skip straight to "Run a search".
+
+## Run a search
+
+1. Open the bookmarked link and click the **Run workflow** dropdown on the right.
+2. Fill in the form:
+
+   | Field | What to choose or enter |
    |---|---|
    | Environment | `QA` or `PROD` |
-   | Date | `dd/mm/yyyy` in **India time**, e.g. `18/12/2026`. **Leave blank for today.** |
    | User ID | The user's ID. No quotes needed. |
-4. Click the green **Run workflow** button, then open the new run that appears.
-5. Watch the progress: the log shows STEP 1 to 4 with file counts and percentages.
-6. When it finishes, scroll to **Artifacts** at the bottom and download `log-results-...`:
+   | Day | `Today`, `Yesterday` or `Custom date` (India date) |
+   | Custom date | Only if Day is Custom date. Type it as `dd/mm/yyyy`, e.g. `18/12/2026` |
+
+3. Click the green **Run workflow** button, wait a moment, then click the new run at the top
+   of the list.
+4. Watch the progress. The log shows STEP 1 to 4 with file counts and percentages.
+5. When it finishes, open the **Summary** page of the run and click the download link at the
+   bottom. You get a zip with:
    - `results.xlsx`: one sheet per device
    - `search_results.txt`: every matching log line
 
-The run page shows a summary at the top, with a green tick and the number of events found,
-or a red message that explains what went wrong and what to do.
+Good to know:
+- Dates are India time. Times inside the report are in UTC.
+- Results are deleted after **7 days**, so download what you need.
+- The Summary shows a green tick and the number of events found, or a red message that says
+  what went wrong and what to do.
 
-> Dates are treated as India time (IST). Times inside the report are in UTC.
-> Results are deleted automatically after **7 days**.
+## If something goes wrong
 
-## Troubleshooting
-
-| Problem | What to do |
+| What you see | What to do |
 |---|---|
-| No **Run workflow** button | You need **Write** access to the repo. Ask the repo admin. |
-| Red cross on "Validate inputs" | The date or user ID is in the wrong format. Use `dd/mm/yyyy` and a full user ID. |
-| Red cross on "Download logs from S3" | No logs exist for that date and environment, or the AWS secrets are wrong or expired. Tell the admin. |
-| Green tick but 0 matching events | The user had no activity that day, or the ID or environment is wrong. Double-check both. |
-| Other errors | Open the red step, copy the error text and send it to the admin. |
+| No **Run workflow** button | You need access. Ask the repo owner. |
+| Red message "Invalid user ID" or "date" | Fix the value as the message says and run again. |
+| "No logs found" | Check QA vs PROD and the date. Very recent logs may not have arrived yet. |
+| "No matching events" (warning) | The user had no activity that day, or the ID or environment is wrong. |
+| "AWS ..." errors | Tell the repo owner. The message says which key or permission is the problem. |
+| Anything else | Copy the red error text and send it to the repo owner. |
 
-## Admin setup (one time)
+---
 
-1. Keep this repo **private**: it handles log data.
-2. Add these under **Settings > Secrets and variables > Actions > New repository secret**:
+<details>
+<summary><b>Admin setup (repo owner only)</b></summary>
+
+1. Keep this repo **private**.
+2. Add under **Settings > Secrets and variables > Actions > New repository secret**:
 
    | Secret | Value |
    |---|---|
@@ -49,26 +69,20 @@ or a red message that explains what went wrong and what to do.
    | `AWS_SECRET_ACCESS_KEY_PROD` | Prod secret access key |
    | `S3_BUCKET_PROD` | Prod bucket name |
 
-3. The bucket region is detected automatically. Only if that ever fails, add a **Variable**
-   (same page, Variables tab) named `AWS_REGION`, for example `ap-south-1`.
-4. Give teammates **Write** access under **Settings > Collaborators** so they can run the
-   workflow and download results.
+3. The bucket region is detected automatically. Only if that fails, add a **Variable**
+   named `AWS_REGION` (for example `ap-south-1`).
+4. Invite teammates under **Settings > Collaborators** with **Write** access.
 
-## Security notes
+**Security**
+- Use IAM keys with read-only access to the log buckets only, and rotate any keys that were
+  ever shared in chat, email or a file.
+- Write access also allows editing the workflow file, which could expose the AWS secrets.
+  Only invite people you trust with the logs, and consider restricting the PROD secrets to
+  the `main` branch (GitHub Environments / branch protection, depending on your plan).
 
-- Use IAM keys with **read-only** access to the log buckets only.
-- Rotate the keys if they were ever shared in chat, email or a file.
-- Never commit keys to the repo. They belong only in repository secrets.
-- Anyone with Write access can run the workflow and read the results, so only add people
-  who are allowed to see these logs.
+**How it works:** the workflow downloads that day's logs from S3
+(`raw/app/year=YYYY/month=MM/day=DD/`, plus the previous folder to cover India time),
+runs `python.py` to keep only the chosen user's events for the chosen India date, and
+uploads `results.xlsx` and `search_results.txt` as a download.
 
-## How it works
-
-The workflow downloads that day's logs from S3
-(`raw/app/year=YYYY/month=MM/day=DD/`), runs `python.py` to filter them by user ID and build
-the report, then uploads the `output/` folder as a downloadable artifact.
-
-| File | Purpose |
-|---|---|
-| `.github/workflows/log-search.yml` | The workflow and its input form |
-| `python.py` | Searches the logs and builds `results.xlsx` and `search_results.txt` |
+</details>
