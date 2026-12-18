@@ -161,8 +161,8 @@ jobs:
           LOOKUP_PASSWORD: ${{ inputs.password }}
           LOGIN_URL_QA: ${{ vars.LOGIN_URL_QA || 'https://login.qa.mysewnet.com/Api/Account/Login' }}
           USER_URL_QA: ${{ vars.USER_URL_QA || 'https://vault.qa.mysewnet.com/api/v1/User' }}
-          LOGIN_URL_PROD: ${{ vars.LOGIN_URL_PROD }}
-          USER_URL_PROD: ${{ vars.USER_URL_PROD }}
+          LOGIN_URL_PROD: ${{ vars.LOGIN_URL_PROD || 'https://login.mysewnet.com/Api/Account/Login' }}
+          USER_URL_PROD: ${{ vars.USER_URL_PROD || 'https://vault.mysewnet.com/api/v1/User' }}
         run: |
           echo "::add-mask::${LOOKUP_PASSWORD}"
           python3 -u lookup_user.py

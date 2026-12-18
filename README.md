@@ -69,7 +69,6 @@ Good to know:
 |---|---|
 | No **Run workflow** button | You need access. Ask the repo owner. |
 | "Login failed" | The email or password was not accepted. Check both, and that it is a QA account when QA is selected. |
-| "Lookup not available" (PROD) | The PROD login addresses are not set up yet. Ask the repo owner. |
 | Red message "Invalid email" or "date" | Fix the value as the message says and run again. |
 | "No logs found" | Check QA vs PROD and the date. Very recent logs may not have arrived yet. |
 | "No matching events" (warning) | The account had no activity that day, or the account, environment or date is wrong. |
@@ -93,9 +92,10 @@ Good to know:
    | `AWS_SECRET_ACCESS_KEY_PROD` | Prod secret access key |
    | `S3_BUCKET_PROD` | Prod bucket name |
 
-3. **Account lookup addresses.** QA works out of the box (it uses the QA login and user addresses).
-   For PROD, add these **Variables** (Variables tab): `LOGIN_URL_PROD` and `USER_URL_PROD`.
-   To change the QA addresses, add `LOGIN_URL_QA` and `USER_URL_QA`.
+3. **Account lookup addresses.** Both environments work out of the box:
+   QA uses `login.qa.mysewnet.com` and `vault.qa.mysewnet.com`, PROD uses `login.mysewnet.com`
+   and `vault.mysewnet.com`. To override them, add **Variables** named `LOGIN_URL_QA`,
+   `USER_URL_QA`, `LOGIN_URL_PROD` or `USER_URL_PROD`.
 4. The bucket region is detected automatically. Only if that fails, add a **Variable**
    named `AWS_REGION` (for example `ap-south-1`).
 5. Invite teammates under **Settings > Collaborators** with **Write** access.
