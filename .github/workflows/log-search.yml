@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       password:
-        description: "Account password. WARNING: visible to everyone with access to this repo, so use only QA test accounts"
+        description: "Account password (note: visible to everyone with access to this repo)"
         type: string
         required: true
       day:

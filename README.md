@@ -31,10 +31,10 @@ there is nothing to install.
    The tool logs in with that email and password, finds the account's user ID by itself,
    and searches the logs for it. You do not need to know the user ID.
 
-   > **Warning: the password is visible.** What you type in this form can be seen by anyone
-   > with access to this repo, and it is kept with the run. Use QA test accounts only, never
-   > a real customer account or a password you use anywhere else. The tool hides the password
-   > in the run log, but not in the form or the run details.
+   > **Note: the password is visible.** What you type in this form can be seen by anyone
+   > with access to this repo, and it is kept with the run. The tool hides the password in
+   > the run log, but not in the form or the run details. Only use it with accounts you are
+   > allowed to share with the people who have access to this repo.
 
 3. Click the green **Run workflow** button, wait a moment, then click the new run at the top
    of the list.
