@@ -7,23 +7,23 @@ on GitHub, so there is nothing to install on your computer.
 
 1. Open the **Actions** tab of this repo.
 2. Click **Log Search** in the left sidebar, then the **Run workflow** dropdown on the right.
-3. Fill in the form:
+3. Fill in the form (each field has an example under it):
    | Field | What to enter |
    |---|---|
-   | Environment | `qa` or `prod` (dropdown) |
-   | Log date | `dd/mm/yyyy`, for example `17/12/2026` |
-   | User ID | The user's ID, for example `c420b755-6018-4bdf-a297-6def969e8e3f`. No quotes needed. |
-4. Click the green **Run workflow** button.
-5. Click the new run that appears and wait for the green tick (usually a few minutes).
-6. Scroll to **Artifacts** at the bottom of the run page and download `log-results-...`.
-7. Unzip it. It contains:
-   - `results.xlsx`: one sheet per device, with each distinct event listed once
+   | Environment | `QA` or `PROD` |
+   | Date | `dd/mm/yyyy` in **India time**, e.g. `18/12/2026`. **Leave blank for today.** |
+   | User ID | The user's ID. No quotes needed. |
+4. Click the green **Run workflow** button, then open the new run that appears.
+5. Watch the progress: the log shows STEP 1 to 4 with file counts and percentages.
+6. When it finishes, scroll to **Artifacts** at the bottom and download `log-results-...`:
+   - `results.xlsx`: one sheet per device
    - `search_results.txt`: every matching log line
 
-A short summary (files scanned, matching events, devices found) also appears at the top of
-the run page.
+The run page shows a summary at the top, with a green tick and the number of events found,
+or a red message that explains what went wrong and what to do.
 
-> Results are deleted automatically after **7 days**. Download what you need before then.
+> Dates are treated as India time (IST). Times inside the report are in UTC.
+> Results are deleted automatically after **7 days**.
 
 ## Troubleshooting
 
@@ -49,8 +49,8 @@ the run page.
    | `AWS_SECRET_ACCESS_KEY_PROD` | Prod secret access key |
    | `S3_BUCKET_PROD` | Prod bucket name |
 
-3. Optional: if the buckets are not in `us-east-1`, add a **Variable** (same page, Variables tab)
-   named `AWS_REGION` with the correct region, for example `ap-south-1`.
+3. The bucket region is detected automatically. Only if that ever fails, add a **Variable**
+   (same page, Variables tab) named `AWS_REGION`, for example `ap-south-1`.
 4. Give teammates **Write** access under **Settings > Collaborators** so they can run the
    workflow and download results.
 

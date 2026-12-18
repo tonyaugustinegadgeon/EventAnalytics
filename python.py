@@ -35,11 +35,43 @@ import os
 USER_ID = os.environ.get("USER_ID", "c420b755-6018-4bdf-a297-6def969e8e3f")  # run.command asks for this
 
 import os
+import re
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import defaultdict
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
+
+# ----------------------------------------------------
+# Optional date filter (used by the GitHub workflow)
+# FILTER_IST_DATE = dd/mm/yyyy in India time. When set, only events whose
+# timestamp falls on that India date are kept. When empty, nothing is filtered.
+# ----------------------------------------------------
+
+FILTER_IST_DATE = os.environ.get("FILTER_IST_DATE", "").strip()
+IST = timezone(timedelta(hours=5, minutes=30))
+
+_TS = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$"
+)
+
+
+def to_ist_date(ts):
+    """Return the India date (dd/mm/yyyy) of an ISO timestamp, or None if unreadable."""
+    m = _TS.match(str(ts).strip())
+    if not m:
+        return None
+    day, clock, frac, tz = m.groups()
+    frac = (frac or "0")[:6].ljust(6, "0")
+    if tz in (None, "Z"):
+        tz = "+00:00"
+    try:
+        moment = datetime.fromisoformat(f"{day}T{clock}.{frac}{tz}")
+    except ValueError:
+        return None
+    return moment.astimezone(IST).strftime("%d/%m/%Y")
+
 
 # ----------------------------------------------------
 # Setup
@@ -57,6 +89,10 @@ XLSX_OUTPUT_FILE = OUTPUT_FOLDER / "results.xlsx"
 
 matches = 0
 files_scanned = 0
+outside_date = 0
+unreadable_ts = 0
+total_files = sum(len(f) for _, _, f in os.walk(INPUT_FOLDER))
+next_report = 0.1
 
 # device_model -> {(event_type, alert_event_type) -> event_details}
 device_data = defaultdict(dict)
@@ -76,12 +112,22 @@ with open(TXT_OUTPUT_FILE, "w", encoding="utf-8") as txt_output:
 
     txt_output.write(f"User ID : {USER_ID}\n\n")
 
+    print(f"Scanning {total_files} log files...", flush=True)
+
     for root, dirs, files in os.walk(INPUT_FOLDER):
 
         for filename in files:
 
             filepath = os.path.join(root, filename)
             files_scanned += 1
+
+            if total_files and files_scanned / total_files >= next_report:
+                print(
+                    f"  Scanned {files_scanned} of {total_files} files "
+                    f"({files_scanned * 100 // total_files}%)",
+                    flush=True
+                )
+                next_report += 0.1
 
             try:
 
@@ -112,6 +158,14 @@ with open(TXT_OUTPUT_FILE, "w", encoding="utf-8") as txt_output:
 
                             if user_id != USER_ID:
                                 continue
+
+                            if FILTER_IST_DATE:
+                                ist_date = to_ist_date(event.get("event_ts", ""))
+                                if ist_date is None:
+                                    unreadable_ts += 1
+                                elif ist_date != FILTER_IST_DATE:
+                                    outside_date += 1
+                                    continue
 
                             matches += 1
 
@@ -364,6 +418,11 @@ print(f"Files scanned       : {files_scanned}")
 print(f"Matching events     : {matches}")
 print(f"Unique event types  : {total_unique_events}")
 print(f"Device models found : {len(device_data)}")
+if FILTER_IST_DATE:
+    print(f"India date filter   : {FILTER_IST_DATE}")
+    print(f"Skipped (other date): {outside_date}")
+    if unreadable_ts:
+        print(f"Kept, unreadable time: {unreadable_ts}")
 print()
 print(f"TXT Report   : {TXT_OUTPUT_FILE}")
 print(f"Excel Report : {XLSX_OUTPUT_FILE}")

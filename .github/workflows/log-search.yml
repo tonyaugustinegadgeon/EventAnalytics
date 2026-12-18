@@ -1,4 +1,5 @@
 name: Log Search
+run-name: "Log Search | ${{ inputs.environment }} | ${{ inputs.log_date || 'today' }} | ${{ inputs.user_id }}"
 
 on:
   workflow_dispatch:
@@ -7,15 +8,16 @@ on:
         description: "Environment"
         type: choice
         required: true
+        default: "QA"
         options:
-          - qa
-          - prod
+          - "QA"
+          - "PROD"
       log_date:
-        description: "Log date (dd/mm/yyyy)"
+        description: "Date as dd/mm/yyyy (India date), e.g. 18/12/2026. Leave blank for today."
         type: string
-        required: true
+        required: false
       user_id:
-        description: "User ID (no quotes)"
+        description: "User ID, e.g. c420b755-6018-4bdf-a297-6def969e8e3f (no quotes needed)"
         type: string
         required: true
 
@@ -29,33 +31,84 @@ jobs:
     env:
       # Inputs are passed through env vars (never pasted into shell code).
       ENVIRONMENT: ${{ inputs.environment }}
-      LOG_DATE: ${{ inputs.log_date }}
+      LOG_DATE_INPUT: ${{ inputs.log_date }}
       USER_ID_INPUT: ${{ inputs.user_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate inputs
+      - name: "Check your inputs"
         run: |
-          set -e
+          set -u
+          fail() {  # fail "title" "what went wrong" "how to fix it"
+            echo "::error title=$1::$2 $3"
+            { echo "## ❌ $1"; echo ""; echo "**What went wrong:** $2"; echo ""; echo "**What to do:** $3"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
           USER_ID="$(echo "$USER_ID_INPUT" | tr -d "\"',[:space:]")"
-          LOG_DATE="$(echo "$LOG_DATE" | tr -d '[:space:]')"
+          LOG_DATE="$(echo "$LOG_DATE_INPUT" | tr -d '[:space:]')"
+
+          if [ -z "$LOG_DATE" ]; then
+            LOG_DATE="$(TZ=Asia/Kolkata date +%d/%m/%Y)"
+            echo "No date entered, so using today's date in India: $LOG_DATE"
+          fi
 
           if ! [[ "$USER_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-            echo "::error::Invalid user ID. Expected format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-            exit 1
-          fi
-          if ! [[ "$LOG_DATE" =~ ^[0-9]{2}/[0-9]{2}/[0-9]{4}$ ]] || \
-             ! python3 -c "import sys,datetime; datetime.datetime.strptime(sys.argv[1], '%d/%m/%Y')" "$LOG_DATE"; then
-            echo "::error::Invalid date. Use dd/mm/yyyy, e.g. 16/12/2026"
-            exit 1
+            fail "Invalid user ID" "The user ID you entered does not look like a user ID." "Run it again with a full ID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (copy it exactly, quotes are optional)."
           fi
 
-          DAY="${LOG_DATE:0:2}"; MONTH="${LOG_DATE:3:2}"; YEAR="${LOG_DATE:6:4}"
+          if ! [[ "$LOG_DATE" =~ ^[0-9]{2}/[0-9]{2}/[0-9]{4}$ ]]; then
+            fail "Invalid date format" "The date '$LOG_DATE' is not in dd/mm/yyyy format." "Run it again using dd/mm/yyyy with a leading zero, for example 05/01/2026, or leave the date blank for today."
+          fi
+
+          set +e
+          OUT="$(python3 - "$LOG_DATE" <<'PY'
+          import sys, datetime as dt
+          try:
+              d = dt.datetime.strptime(sys.argv[1], "%d/%m/%Y").date()
+          except ValueError:
+              sys.exit(2)
+          today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
+          if d > today:
+              sys.exit(3)
+          prev = d - dt.timedelta(days=1)
+          def sfx(x):
+              return f"raw/app/year={x:%Y}/month={x:%m}/day={x:%d}/"
+          print(f"S3_PREFIX_PREV={sfx(prev)}")
+          print(f"S3_PREFIX_DAY={sfx(d)}")
+          PY
+          )"
+          RC=$?
+          set -e
+          if [ $RC -eq 2 ]; then
+            fail "Date does not exist" "'$LOG_DATE' is not a real calendar date." "Run it again with a valid date in dd/mm/yyyy format."
+          elif [ $RC -eq 3 ]; then
+            fail "Date is in the future" "'$LOG_DATE' is later than today's date in India." "Run it again with today's date or an earlier date."
+          elif [ $RC -ne 0 ]; then
+            fail "Could not read the date" "The date check failed unexpectedly." "Run it again. If it keeps failing, send the log to the tool admin."
+          fi
+
           {
+            echo "$OUT"
             echo "USER_ID=$USER_ID"
-            echo "S3_SUFFIX=raw/app/year=${YEAR}/month=${MONTH}/day=${DAY}/"
+            echo "LOG_DATE_IST=$LOG_DATE"
           } >> "$GITHUB_ENV"
+
+          {
+            echo "## Log Search"
+            echo ""
+            echo "| Setting | Value |"
+            echo "|---|---|"
+            echo "| Environment | $ENVIRONMENT |"
+            echo "| Date (India) | $LOG_DATE |"
+            echo "| User ID | $USER_ID |"
+            echo ""
+            echo "Progress is shown step by step below. When it finishes, download the results from the **Artifacts** section at the bottom of this page."
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Inputs OK: environment=$ENVIRONMENT, date=$LOG_DATE (India), user=$USER_ID"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -65,26 +118,139 @@ jobs:
       - name: Install dependencies
         run: pip install openpyxl
 
-      - name: Download logs from S3
+      - name: "Download logs from S3"
         env:
-          AWS_ACCESS_KEY_ID: ${{ inputs.environment == 'prod' && secrets.AWS_ACCESS_KEY_ID_PROD || secrets.AWS_ACCESS_KEY_ID_QA }}
-          AWS_SECRET_ACCESS_KEY: ${{ inputs.environment == 'prod' && secrets.AWS_SECRET_ACCESS_KEY_PROD || secrets.AWS_SECRET_ACCESS_KEY_QA }}
-          S3_BUCKET: ${{ inputs.environment == 'prod' && secrets.S3_BUCKET_PROD || secrets.S3_BUCKET_QA }}
-          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          AWS_ACCESS_KEY_ID: ${{ inputs.environment == 'PROD' && secrets.AWS_ACCESS_KEY_ID_PROD || secrets.AWS_ACCESS_KEY_ID_QA }}
+          AWS_SECRET_ACCESS_KEY: ${{ inputs.environment == 'PROD' && secrets.AWS_SECRET_ACCESS_KEY_PROD || secrets.AWS_SECRET_ACCESS_KEY_QA }}
+          S3_BUCKET: ${{ inputs.environment == 'PROD' && secrets.S3_BUCKET_PROD || secrets.S3_BUCKET_QA }}
+          AWS_REGION_FALLBACK: ${{ vars.AWS_REGION }}
         run: |
-          set -e
+          set -u
+          step() { echo ""; echo "=============================================="; echo "$1"; echo "=============================================="; }
+          fail() {  # fail "title" "what went wrong" "how to fix it"
+            echo "::error title=$1::$2 $3"
+            { echo "## ❌ $1"; echo ""; echo "**What went wrong:** $2"; echo ""; echo "**What to do:** $3"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          explain_aws_error() {  # explain_aws_error <logfile>
+            local f="$1"
+            if grep -qiE 'InvalidAccessKeyId' "$f"; then
+              fail "AWS access key not recognised" "AWS does not recognise the $ENVIRONMENT access key stored in this repo." "Ask the repo admin to check or replace the AWS_ACCESS_KEY_ID_$ENVIRONMENT secret."
+            elif grep -qiE 'SignatureDoesNotMatch' "$f"; then
+              fail "AWS secret key is wrong" "The $ENVIRONMENT secret access key does not match its access key ID." "Ask the repo admin to re-enter AWS_SECRET_ACCESS_KEY_$ENVIRONMENT (no spaces or quotes)."
+            elif grep -qiE 'ExpiredToken|RequestExpired' "$f"; then
+              fail "AWS credentials expired" "The $ENVIRONMENT AWS credentials have expired." "Ask the repo admin to update the $ENVIRONMENT AWS secrets."
+            elif grep -qiE 'AccessDenied|Forbidden|not authorized' "$f"; then
+              fail "No permission to read the logs" "The $ENVIRONMENT AWS keys are valid but are not allowed to read this bucket." "Ask your AWS admin to allow s3:ListBucket and s3:GetObject on the log bucket for these keys."
+            elif grep -qiE 'NoSuchBucket' "$f"; then
+              fail "Bucket not found" "The S3 bucket name stored for $ENVIRONMENT does not exist." "Ask the repo admin to check the S3_BUCKET_$ENVIRONMENT secret."
+            elif grep -qiE 'Could not connect|Connection|timed out|Temporary failure' "$f"; then
+              fail "Could not reach AWS" "The connection to AWS failed." "Run it again in a few minutes. If it keeps happening, check AWS status or tell the admin."
+            else
+              fail "Download failed" "AWS returned an error: $(tail -n 2 "$f" | tr '\n' ' ')" "Run it again. If it keeps failing, send the log above to the tool admin."
+            fi
+          }
+
+          if [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ] || [ -z "${S3_BUCKET}" ]; then
+            fail "AWS secrets are missing" "One or more AWS secrets for $ENVIRONMENT are not set in this repo." "Ask the repo admin to add AWS_ACCESS_KEY_ID_$ENVIRONMENT, AWS_SECRET_ACCESS_KEY_$ENVIRONMENT and S3_BUCKET_$ENVIRONMENT (Settings > Secrets and variables > Actions)."
+          fi
+
+          # Find the bucket's region automatically (falls back to the AWS_REGION variable, then us-east-1)
+          DETECTED="$(curl -sI --max-time 20 "https://${S3_BUCKET}.s3.amazonaws.com" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-amz-bucket-region"{print $2}')"
+          export AWS_DEFAULT_REGION="${DETECTED:-${AWS_REGION_FALLBACK:-us-east-1}}"
+          echo "AWS region: $AWS_DEFAULT_REGION"
+
           mkdir -p input output
-          echo "Syncing s3://<bucket>/${S3_SUFFIX} ($ENVIRONMENT)"
-          aws s3 sync "s3://${S3_BUCKET}/${S3_SUFFIX}" input/ --only-show-errors
 
-      - name: Search logs and build report
+          step "STEP 1 of 4: Checking which log files exist ($ENVIRONMENT)"
+          TOTAL=0
+          declare -A COUNT
+          for P in "$S3_PREFIX_PREV" "$S3_PREFIX_DAY"; do
+            set +e
+            aws s3 ls "s3://${S3_BUCKET}/${P}" --recursive > ls_one.log 2>&1
+            RC=$?
+            set -e
+            if [ $RC -ne 0 ] && [ -s ls_one.log ]; then
+              cat ls_one.log
+              explain_aws_error ls_one.log
+            fi
+            read -r N BYTES < <(awk 'NF>=4 {n++; s+=$3} END{printf "%d %d\n", n, s}' ls_one.log)
+            COUNT["$P"]="$N"
+            TOTAL=$((TOTAL + N))
+            MB=$(awk -v b="$BYTES" 'BEGIN{printf "%.1f", b/1048576}')
+            echo "  ${P}: ${N} files (${MB} MB)"
+          done
+
+          if [ "$TOTAL" -eq 0 ]; then
+            fail "No logs found" "There are no log files in $ENVIRONMENT for $LOG_DATE_IST." "Check the environment (QA or PROD) and the date. Logs for very recent activity may not have arrived yet, so try again later or try another date."
+          fi
+
+          step "STEP 2 of 4: Downloading $TOTAL files"
+          DONE=0
+          for P in "$S3_PREFIX_PREV" "$S3_PREFIX_DAY"; do
+            N="${COUNT[$P]}"
+            [ "$N" -eq 0 ] && continue
+            DEST="input/$(echo "$P" | sed -E 's#.*year=([0-9]+)/month=([0-9]+)/day=([0-9]+)/#\1-\2-\3#')"
+            set +e
+            aws s3 sync "s3://${S3_BUCKET}/${P}" "$DEST" --no-progress 2>&1 | tee sync_one.log | awk -v base="$DONE" -v total="$TOTAL" '
+              /^download:/ { n++; if (n % 10 == 0 || base + n == total) { printf "  Downloaded %d of %d files (%d%%)\n", base + n, total, (base + n) * 100 / total; fflush() } next }
+              { print; fflush() }'
+            RC=${PIPESTATUS[0]}
+            set -e
+            if [ $RC -ne 0 ]; then
+              explain_aws_error sync_one.log
+            fi
+            DONE=$((DONE + N))
+          done
+          GOT="$(find input -type f | wc -l | tr -d ' ')"
+          echo "  Download complete: $GOT of $TOTAL files."
+          if [ "$GOT" -lt "$TOTAL" ]; then
+            echo "::warning title=Some files missing::Only $GOT of $TOTAL files were downloaded. Results may be incomplete. Run it again."
+          fi
+
+      - name: "Search logs and build report"
         run: |
-          set -o pipefail
-          python3 python.py | tee -a "$GITHUB_STEP_SUMMARY"
+          set -u
+          step() { echo ""; echo "=============================================="; echo "$1"; echo "=============================================="; }
+          step "STEP 3 of 4: Searching for user $USER_ID on $LOG_DATE_IST (India date)"
+          export FILTER_IST_DATE="$LOG_DATE_IST"
+          set +e
+          python3 -u python.py 2>&1 | tee python.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          if [ $RC -ne 0 ]; then
+            LAST="$(tail -n 3 python.log | tr '\n' ' ')"
+            echo "::error title=Search failed::The search script stopped with an error: $LAST Run it again. If it keeps failing, send the log to the tool admin."
+            { echo "## ❌ Search failed"; echo ""; echo "**What went wrong:** the search script stopped with an error: \`$LAST\`"; echo ""; echo "**What to do:** run it again. If it keeps failing, send this log to the tool admin."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
-      - name: Upload results
+          MATCHES="$(grep -E '^Matching events' python.log | awk -F': ' '{print $2}' | tr -d ' ')"
+          {
+            echo '```'
+            cat python.log
+            echo '```'
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${MATCHES:-0}" -eq 0 ]; then
+            echo "::warning title=No matching events::No events were found for this user on $LOG_DATE_IST. Check the user ID, the environment (QA or PROD) and the date."
+            { echo "## ⚠️ No matching events"; echo ""; echo "Logs were downloaded, but none belong to this user on $LOG_DATE_IST (India date). Check the user ID, the environment (QA or PROD) and the date."; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            { echo "## ✅ Done: $MATCHES events found"; echo ""; echo "Download **results.xlsx** and **search_results.txt** from the **Artifacts** section at the bottom of this page. Times inside the report are in UTC."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: "Upload results"
         uses: actions/upload-artifact@v4
         with:
           name: log-results-${{ inputs.environment }}-${{ github.run_id }}
           path: output/
           retention-days: 7
+
+      - name: "STEP 4 of 4: Finished"
+        run: |
+          echo "=============================================="
+          echo "STEP 4 of 4: Done. Your files are ready."
+          echo "Scroll to the bottom of this page, open 'Artifacts',"
+          echo "and download log-results-${ENVIRONMENT}-${GITHUB_RUN_ID}."
+          echo "=============================================="
