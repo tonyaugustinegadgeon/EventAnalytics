@@ -32,8 +32,21 @@ there is nothing to install.
 4. Watch the progress. The log shows STEP 1 to 4 with file counts and percentages.
 5. When it finishes, open the **Summary** page of the run and click the download link at the
    bottom. You get a zip with:
-   - `results.xlsx`: one sheet per device
-   - `search_results.txt`: every matching log line
+   - `results.xlsx`: the Excel report (see below)
+   - `search_results.txt`: every matching log line, as it appears in the logs
+
+### What is in results.xlsx
+
+| Sheet | What it shows |
+|---|---|
+| **Summary** | Environment, user ID, date searched, total events, first and last event time, events per device and per event type |
+| **All Events** | Every event from every device in one list, oldest first, so you can follow the user's whole journey |
+| **One sheet per device model** | The same events for just that model, oldest first |
+
+Every event is its own row, with no merging of repeats. Each row shows the time in India time
+(IST) and UTC, the device model and ID, platform, OS and app version, subscription, screen,
+event type and details. An **Alert Message** column appears only if the logs contain messages.
+The header row stays in place when you scroll and has filters you can use.
 
 Good to know:
 - Dates are India time. Times inside the report are in UTC.
