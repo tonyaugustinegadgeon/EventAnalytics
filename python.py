@@ -33,6 +33,9 @@ USER_ID is asked for by run.command (or edit the default below).
    
 import os
 USER_ID = os.environ.get("USER_ID", "c420b755-6018-4bdf-a297-6def969e8e3f")  # run.command asks for this
+# Several candidate IDs can be given (comma separated) in USER_IDS; any of them matches.
+USER_IDS = [x.strip().lower() for x in os.environ.get("USER_IDS", "").split(",") if x.strip()] or [USER_ID.lower()]
+matched_ids = set()
 
 import re
 import json
@@ -116,7 +119,7 @@ with open(TXT_OUTPUT_FILE, "w", encoding="utf-8") as txt_output:
     txt_output.write("Log Search Results\n")
     txt_output.write("=" * 80 + "\n\n")
 
-    txt_output.write(f"User ID : {USER_ID}\n\n")
+    txt_output.write(f"User ID(s) searched : {', '.join(USER_IDS)}\n\n")
 
     print(f"Scanning {total_files} log files...", flush=True)
 
@@ -146,7 +149,8 @@ with open(TXT_OUTPUT_FILE, "w", encoding="utf-8") as txt_output:
 
                     for line_number, line in enumerate(file, start=1):
 
-                        if USER_ID not in line:
+                        low = line.lower()
+                        if not any(u in low for u in USER_IDS):
                             continue
 
                         try:
@@ -157,8 +161,10 @@ with open(TXT_OUTPUT_FILE, "w", encoding="utf-8") as txt_output:
                             context = event.get("context", {})
                             payload = event.get("event_payload", {}) or {}
 
-                            if identity.get("user_id", "") != USER_ID:
+                            found_id = str(identity.get("user_id", "")).lower()
+                            if found_id not in USER_IDS:
                                 continue
+                            matched_ids.add(found_id)
 
                             if FILTER_IST_DATE:
                                 ist_date = to_ist_date(event.get("event_ts", ""))
@@ -330,7 +336,7 @@ if not events:
     summary.append(["Log Search Summary"])
     summary["A1"].font = Font(bold=True, size=14)
     summary.append([])
-    summary.append(["User ID", USER_ID])
+    summary.append(["User ID(s) searched", ", ".join(USER_IDS)])
     summary.append(["No matching events found"])
 else:
     by_device = defaultdict(list)
@@ -344,7 +350,7 @@ else:
     summary.append([])
     info = [
         ("Environment", ENVIRONMENT_NAME or "n/a"),
-        ("User ID", USER_ID),
+        ("User ID that matched", ", ".join(sorted(matched_ids)) or "none"),
         ("India date searched", FILTER_IST_DATE or "All dates in the downloaded logs"),
         ("Report created (IST)", datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S")),
         ("Total events", len(events)),
@@ -408,6 +414,8 @@ print(f"Files scanned       : {files_scanned}")
 print(f"Matching events     : {matches}")
 print(f"Unique event types  : {len(set(e['event_type'] for e in events))}")
 print(f"Device models found : {len(set(e['device_model'] for e in events))}")
+if matched_ids:
+    print(f"User ID matched     : {', '.join(sorted(matched_ids))}")
 if FILTER_IST_DATE:
     print(f"India date filter   : {FILTER_IST_DATE}")
     print(f"Skipped (other date): {outside_date}")

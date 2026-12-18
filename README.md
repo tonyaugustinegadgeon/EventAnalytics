@@ -23,13 +23,22 @@ there is nothing to install.
    | Field | What to choose or enter |
    |---|---|
    | Environment | `QA` or `PROD` |
-   | User ID | The user's ID. No quotes needed. |
+   | Account email | The email (username) of the account to search |
+   | Account password | The password of that account (see the warning below) |
    | Day | `Today`, `Yesterday` or `Custom date` (India date) |
    | Custom date | Only if Day is Custom date. Type it as `dd/mm/yyyy`, e.g. `18/12/2026` |
 
+   The tool logs in with that email and password, finds the account's user ID by itself,
+   and searches the logs for it. You do not need to know the user ID.
+
+   > **Warning: the password is visible.** What you type in this form can be seen by anyone
+   > with access to this repo, and it is kept with the run. Use QA test accounts only, never
+   > a real customer account or a password you use anywhere else. The tool hides the password
+   > in the run log, but not in the form or the run details.
+
 3. Click the green **Run workflow** button, wait a moment, then click the new run at the top
    of the list.
-4. Watch the progress. The log shows STEP 1 to 4 with file counts and percentages.
+4. Watch the progress. The log shows STEP 1 to 5 (account lookup, file check, download, search, done) with file counts and percentages.
 5. When it finishes, open the **Summary** page of the run and click the download link at the
    bottom. You get a zip with:
    - `results.xlsx`: the Excel report (see below)
@@ -59,9 +68,11 @@ Good to know:
 | What you see | What to do |
 |---|---|
 | No **Run workflow** button | You need access. Ask the repo owner. |
-| Red message "Invalid user ID" or "date" | Fix the value as the message says and run again. |
+| "Login failed" | The email or password was not accepted. Check both, and that it is a QA account when QA is selected. |
+| "Lookup not available" (PROD) | The PROD login addresses are not set up yet. Ask the repo owner. |
+| Red message "Invalid email" or "date" | Fix the value as the message says and run again. |
 | "No logs found" | Check QA vs PROD and the date. Very recent logs may not have arrived yet. |
-| "No matching events" (warning) | The user had no activity that day, or the ID or environment is wrong. |
+| "No matching events" (warning) | The account had no activity that day, or the account, environment or date is wrong. |
 | "AWS ..." errors | Tell the repo owner. The message says which key or permission is the problem. |
 | Anything else | Copy the red error text and send it to the repo owner. |
 
@@ -82,9 +93,12 @@ Good to know:
    | `AWS_SECRET_ACCESS_KEY_PROD` | Prod secret access key |
    | `S3_BUCKET_PROD` | Prod bucket name |
 
-3. The bucket region is detected automatically. Only if that fails, add a **Variable**
+3. **Account lookup addresses.** QA works out of the box (it uses the QA login and user addresses).
+   For PROD, add these **Variables** (Variables tab): `LOGIN_URL_PROD` and `USER_URL_PROD`.
+   To change the QA addresses, add `LOGIN_URL_QA` and `USER_URL_QA`.
+4. The bucket region is detected automatically. Only if that fails, add a **Variable**
    named `AWS_REGION` (for example `ap-south-1`).
-4. Invite teammates under **Settings > Collaborators** with **Write** access.
+5. Invite teammates under **Settings > Collaborators** with **Write** access.
 
 **Security**
 - Use IAM keys with read-only access to the log buckets only, and rotate any keys that were
@@ -93,9 +107,9 @@ Good to know:
   Only invite people you trust with the logs, and consider restricting the PROD secrets to
   the `main` branch (GitHub Environments / branch protection, depending on your plan).
 
-**How it works:** the workflow downloads that day's logs from S3
+**How it works:** the workflow first logs in with the email and password and reads every ID inside the login token and the user details. It downloads that day's logs from S3
 (`raw/app/year=YYYY/month=MM/day=DD/`, plus the previous folder to cover India time),
-runs `python.py` to keep only the chosen user's events for the chosen India date, and
+runs `python.py` to keep only the account's events for the chosen India date, and
 uploads `results.xlsx` and `search_results.txt` as a download.
 
 </details>
